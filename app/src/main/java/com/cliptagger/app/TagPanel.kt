@@ -60,7 +60,16 @@ class TagPanel(context: Context) {
             return
         }
         current = clip
-        show(clip)
+        try {
+            show(clip)
+            Diag.panelsShown++
+        } catch (e: Exception) {
+            Diag.error("panel", e)
+            MediaOps.toast(ctx, "Couldn't show the panel: ${e.message}")
+            view = null
+            params = null
+            current = null
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")

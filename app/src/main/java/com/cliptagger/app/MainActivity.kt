@@ -70,6 +70,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<MaterialButton>(R.id.test_panel).setOnClickListener {
+            if (requiredMissing()) {
+                MediaOps.toast(this, "Grant the required permissions first")
+            } else {
+                if (!ClipWatcherService.running) {
+                    ClipWatcherService.start(this)
+                    setSwitch(true)
+                }
+                ClipWatcherService.showTest(this)
+            }
+        }
+        findViewById<MaterialButton>(R.id.refresh_status).setOnClickListener { refresh() }
+
         val newTag = findViewById<EditText>(R.id.new_tag)
         val add = { addTag(newTag) }
         findViewById<MaterialButton>(R.id.add_tag).setOnClickListener { add() }
@@ -95,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         setSwitch(prefs.watcherEnabled && !requiredMissing())
         renderPermissions()
         renderTags()
+        findViewById<TextView>(R.id.status).text = Diag.summary(ClipWatcherService.running)
     }
 
     private fun setSwitch(on: Boolean) {

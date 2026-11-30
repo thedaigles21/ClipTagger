@@ -18,6 +18,8 @@
     <string name="discard_permanent">Discard deletes immediately</string>
     <string name="discard_help">Off: discarded clips go to the Trash and are removed automatically after 30 days, so a mis-tap can be undone in the Files app. On: they\'re deleted right away.</string>
 
+    <string name="test_panel">Show test panel</string>
+    <string name="refresh">Refresh</string>
     <string name="panel_title">New clip · %1$s</string>
     <string name="queue_label">+%1$d more waiting</string>
     <string name="no_tags_hint">No tags set up yet. Open ClipTagger to add some, or type a name below.</string>
