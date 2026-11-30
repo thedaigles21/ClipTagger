@@ -71,6 +71,20 @@
                     android:visibility="gone" />
             </LinearLayout>
 
+            <!-- Middle part scrolls if the screen is short (landscape), so the
+                 header and the buttons always stay visible. -->
+            <com.cliptagger.app.MaxHeightScrollView
+                android:id="@+id/middle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fadeScrollbars="false"
+                android:scrollbars="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
             <TextView
                 android:id="@+id/no_tags"
                 android:layout_width="match_parent"
@@ -119,6 +133,9 @@
                 android:singleLine="true"
                 android:textAppearance="?attr/textAppearanceBodySmall"
                 android:textColor="?attr/colorOnSurfaceVariant" />
+
+            </LinearLayout>
+            </com.cliptagger.app.MaxHeightScrollView>
 
             <!-- Actions -->
             <LinearLayout

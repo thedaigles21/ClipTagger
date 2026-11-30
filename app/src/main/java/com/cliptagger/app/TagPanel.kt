@@ -1,7 +1,9 @@
 package com.cliptagger.app
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.media.ThumbnailUtils
 import android.provider.Settings
@@ -48,6 +50,45 @@ class TagPanel(context: Context) {
     private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var current: Clip? = null
+    private val appContext = context.applicationContext
+
+    /** Re-fits the panel when the phone rotates. */
+    private val rotationWatcher = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            val v = view ?: return
+            val lp = params ?: return
+            fitToScreen(v, lp)
+            try {
+                wm.updateViewLayout(v, lp)
+            } catch (_: Exception) {
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() = Unit
+    }
+
+    init {
+        appContext.registerComponentCallbacks(rotationWatcher)
+    }
+
+    /**
+     * Sizes the panel for the current orientation: in landscape it's narrower and centred,
+     * and the tag area scrolls so the Save / Skip / Discard buttons are always on screen.
+     */
+    private fun fitToScreen(v: View, lp: WindowManager.LayoutParams) {
+        val bounds = wm.currentWindowMetrics.bounds
+        val d = appContext.resources.displayMetrics.density
+        val landscape = bounds.width() > bounds.height()
+        val top = ((if (landscape) 12 else 40) * d).toInt()
+        lp.y = top
+        lp.width = if (landscape) minOf(bounds.width(), (600 * d).toInt())
+        else WindowManager.LayoutParams.MATCH_PARENT
+        // Room left for tags after the header (~80dp), buttons (~64dp), padding and margins.
+        val fixed = ((80 + 64 + 48) * d).toInt()
+        v.findViewById<MaxHeightScrollView>(R.id.middle).maxHeightPx =
+            (bounds.height() - top - fixed).coerceAtLeast((96 * d).toInt())
+    }
 
     fun enqueue(clip: Clip) {
         queue.addLast(clip)
@@ -55,6 +96,10 @@ class TagPanel(context: Context) {
     }
 
     fun dismissAll() {
+        try {
+            appContext.unregisterComponentCallbacks(rotationWatcher)
+        } catch (_: Exception) {
+        }
         queue.clear()
         hide(animate = false)
         thumbExecutor.shutdownNow()
@@ -139,10 +184,10 @@ class TagPanel(context: Context) {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP
-            y = (ctx.resources.displayMetrics.density * 40).toInt()
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         }
+        fitToScreen(v, lp)
         view = v
         params = lp
         wm.addView(v, lp)
