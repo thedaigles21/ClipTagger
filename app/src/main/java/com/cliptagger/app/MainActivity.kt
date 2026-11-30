@@ -23,6 +23,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import java.util.concurrent.Executors
 
 /** Setup screen: permissions, on/off switch, tag list, options. */
 class MainActivity : AppCompatActivity() {
@@ -32,6 +33,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var permissionsBox: LinearLayout
     private lateinit var tagList: LinearLayout
     private var settingSwitch = false
+    private val bg = Executors.newSingleThreadExecutor()
+    private var available: Updater.Release? = null
 
     private val requestRuntime = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -81,6 +84,10 @@ class MainActivity : AppCompatActivity() {
                 ClipWatcherService.showTest(this)
             }
         }
+        findViewById<TextView>(R.id.version).text = "Version build ${Updater.installedBuild(this)}"
+        findViewById<MaterialButton>(R.id.update).setOnClickListener { onUpdateTapped() }
+        checkForUpdate(quiet = true)
+
         findViewById<MaterialButton>(R.id.refresh_status).setOnClickListener { refresh() }
 
         val newTag = findViewById<EditText>(R.id.new_tag)
@@ -109,6 +116,53 @@ class MainActivity : AppCompatActivity() {
         renderPermissions()
         renderTags()
         findViewById<TextView>(R.id.status).text = Diag.summary(ClipWatcherService.running)
+    }
+
+    // ---- Updates ----------------------------------------------------------
+
+    private fun checkForUpdate(quiet: Boolean) {
+        val button = findViewById<MaterialButton>(R.id.update)
+        if (!quiet) { button.isEnabled = false; button.text = "Checking…" }
+        bg.execute {
+            val result = runCatching { Updater.fetchLatest() }
+            runOnUiThread {
+                button.isEnabled = true
+                val latest = result.getOrNull()
+                if (latest != null && latest.build > Updater.installedBuild(this)) {
+                    available = latest
+                    button.text = "Install build ${latest.build}"
+                } else {
+                    available = null
+                    button.text = getString(R.string.check_update)
+                    if (!quiet) {
+                        MediaOps.toast(
+                            this,
+                            result.exceptionOrNull()?.message ?: "You're on the latest version"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onUpdateTapped() {
+        val release = available ?: return checkForUpdate(quiet = false)
+        if (!packageManager.canRequestPackageInstalls()) {
+            MediaOps.toast(this, "Allow ClipTagger to install updates, then tap the button again")
+            openSpecialAccess(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+            return
+        }
+        val button = findViewById<MaterialButton>(R.id.update)
+        button.isEnabled = false
+        button.text = "Downloading…"
+        bg.execute {
+            val result = runCatching { Updater.downloadAndInstall(this, release) }
+            runOnUiThread {
+                button.isEnabled = true
+                button.text = "Install build ${release.build}"
+                result.exceptionOrNull()?.let { MediaOps.toast(this, "Update failed: ${it.message}") }
+            }
+        }
     }
 
     private fun setSwitch(on: Boolean) {

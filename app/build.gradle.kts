@@ -11,8 +11,9 @@ android {
         applicationId = "com.cliptagger.app"
         minSdk = 31          // Android 12+ (needed for "Media management" access)
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = run
+        versionName = "1.$run"
     }
 
     // A fixed key, so each new build installs as an update over the last one.
