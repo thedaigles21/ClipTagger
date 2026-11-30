@@ -81,7 +81,8 @@ class TagPanel(context: Context) {
         val thumb = v.findViewById<ImageView>(R.id.thumb)
         val noTags = v.findViewById<TextView>(R.id.no_tags)
 
-        title.text = ctx.getString(R.string.panel_title, clip.durationLabel)
+        title.text = if (clip.durationMs > 0) ctx.getString(R.string.panel_title, clip.durationLabel)
+        else ctx.getString(R.string.panel_title_plain)
 
         // Tag chips, pre-selecting whatever was used on the last clip.
         val allTags = prefs.tags
@@ -128,7 +129,8 @@ class TagPanel(context: Context) {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP
-            y = (ctx.resources.displayMetrics.density * 48).toInt()
+            // Leaves room above for the recording bar if you start filming again.
+            y = (ctx.resources.displayMetrics.density * 104).toInt()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         }
         view = v

@@ -17,6 +17,12 @@ object Diag {
     @Volatile var clipsFound: Int = 0
     @Volatile var panelsShown: Int = 0
     @Volatile var lastError: String = "none"
+    @Volatile var folderWatch: String = "not started"
+    @Volatile var fileEvents: Int = 0
+    @Volatile var pendingSeen: Int = 0
+    @Volatile var recordingStarts: Int = 0
+    @Volatile var lastStartVia: String = "-"
+    @Volatile var cancelled: Int = 0
 
     fun error(where: String, e: Throwable) {
         lastError = "${fmt.format(Date())} $where: ${e.javaClass.simpleName}: ${e.message}"
@@ -31,6 +37,11 @@ object Diag {
         appendLine("Newest video seen: $newestSeen")
         appendLine("New clips found: $clipsFound")
         appendLine("Panels shown: $panelsShown")
+        appendLine("Folder watch: $folderWatch")
+        appendLine("Folder events: $fileEvents")
+        appendLine("Recordings in progress now: $pendingSeen")
+        appendLine("Recording starts spotted: $recordingStarts (via $lastStartVia)")
+        appendLine("Clips cancelled: $cancelled")
         append("Last error: $lastError")
     }
 }
