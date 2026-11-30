@@ -5,13 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.net.Uri
-import android.os.Bundle
 import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
@@ -26,8 +24,10 @@ import androidx.core.content.ContextCompat
 import java.io.File
 
 /**
- * Foreground service that watches MediaStore for newly finished camera videos
- * and pops up the tag panel for each one.
+ * Foreground service that spots each finished camera video and pops up the tag panel.
+ *
+ * Fastest path: watch the camera folder for a video file finishing (needs "All files
+ * access"). Backup paths: Android's media-index change signal, and a check every second.
  */
 class ClipWatcherService : Service() {
 
@@ -36,50 +36,17 @@ class ClipWatcherService : Service() {
     private val main = Handler(Looper.getMainLooper())
 
     private var baselineId = 0L
-    private val handled = mutableSetOf<Long>()
+    private val handledIds = mutableSetOf<Long>()
     private var panel: TagPanel? = null
-    private var recordingBar: RecordingBar? = null
-
-    /** The clip currently being recorded, if we've spotted one. Worker thread only. */
-    private class Recording(val pendingId: Long?, val file: File?) {
-        var lastAliveAt = System.currentTimeMillis()
-    }
-    private var recording: Recording? = null
 
     private val cameraDir: File =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Camera")
 
-    /**
-     * Watches the camera folder directly. Needs "All files access"; when it works it's the
-     * fastest way to notice a recording starting or stopping.
-     */
-    private val fileObserver = object : FileObserver(
-        cameraDir,
-        FileObserver.CREATE or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE or
-            FileObserver.DELETE or FileObserver.MOVED_FROM
-    ) {
-        override fun onEvent(event: Int, path: String?) {
-            val name = path ?: return
-            if (!isVideoName(name)) return
-            Diag.fileEvents++
-            val created = event and FileObserver.CREATE != 0
-            worker.post {
-                if (created && recording == null) {
-                    startRecording(Recording(null, File(cameraDir, name)), "folder")
-                }
-                checkForNewClips()
-            }
-            // MediaStore can lag the file by a moment; look again shortly.
-            worker.postDelayed(checkRunnable, 400)
-        }
-    }
+    private val checkRunnable = Runnable { checkIndex() }
 
-    private val checkRunnable = Runnable { checkForNewClips() }
-
-    /** Backup: check every few seconds in case Android's change signal is missed. */
     private val pollRunnable = object : Runnable {
         override fun run() {
-            checkForNewClips()
+            checkIndex()
             worker.postDelayed(this, POLL_MS)
         }
     }
@@ -88,10 +55,22 @@ class ClipWatcherService : Service() {
         object : ContentObserver(worker) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 Diag.observerEvents++
-                // Camera apps fire several updates per clip; wait for them to settle.
                 worker.removeCallbacks(checkRunnable)
-                worker.postDelayed(checkRunnable, 150)
+                worker.postDelayed(checkRunnable, 100)
             }
+        }
+    }
+
+    /** Fires the moment the camera finishes writing a video file. */
+    private val folderObserver = object : FileObserver(
+        cameraDir, FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO
+    ) {
+        override fun onEvent(event: Int, path: String?) {
+            val name = path ?: return
+            // Hidden names are in-progress (".pending-…") or trashed (".trashed-…") files.
+            if (name.startsWith(".") || !isVideoName(name)) return
+            Diag.fileEvents++
+            onFileFinished(name)
         }
     }
 
@@ -100,7 +79,6 @@ class ClipWatcherService : Service() {
         workerThread = HandlerThread("clip-watcher").also { it.start() }
         worker = Handler(workerThread.looper)
         panel = TagPanel(this)
-        recordingBar = RecordingBar(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -123,15 +101,14 @@ class ClipWatcherService : Service() {
                     baselineId = queryMaxVideoId()
                     Diag.baselineId = baselineId
                     contentResolver.registerContentObserver(VIDEOS_URI, true, observer)
-                    if (Environment.isExternalStorageManager() && cameraDir.isDirectory) {
-                        fileObserver.startWatching()
-                        Diag.folderWatch = "on (${cameraDir.path})"
-                    } else {
-                        Diag.folderWatch = "off (needs All files access)"
-                    }
-                    Log.i(TAG, "Watching for clips newer than id $baselineId")
                 } catch (e: Exception) {
                     Diag.error("start", e)
+                }
+                if (Environment.isExternalStorageManager() && cameraDir.isDirectory) {
+                    folderObserver.startWatching()
+                    Diag.folderWatch = "on"
+                } else {
+                    Diag.folderWatch = "off (grant All files access for instant pop-ups)"
                 }
                 worker.postDelayed(pollRunnable, POLL_MS)
             }
@@ -147,10 +124,9 @@ class ClipWatcherService : Service() {
         running = false
         worker.removeCallbacksAndMessages(null)
         try {
-            fileObserver.stopWatching()
+            folderObserver.stopWatching()
         } catch (_: Exception) {
         }
-        recordingBar?.hide()
         try {
             contentResolver.unregisterContentObserver(observer)
         } catch (_: Exception) {
@@ -162,7 +138,28 @@ class ClipWatcherService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // ---- MediaStore -------------------------------------------------------
+    // ---- Spotting clips ----------------------------------------------------
+
+    private fun isVideoName(name: String): Boolean {
+        val n = name.lowercase()
+        return n.endsWith(".mp4") || n.endsWith(".mov") || n.endsWith(".3gp") || n.endsWith(".webm")
+    }
+
+    /** Called on the folder-watch thread; shows the panel straight away. */
+    private fun onFileFinished(name: String) {
+        val file = File(cameraDir, name)
+        if (!file.exists() || file.length() == 0L) return
+        if (!Handled.claim(name)) return
+        Diag.viaFolder++
+        val clip = Clip(
+            id = null,
+            displayName = name,
+            takenMillis = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
+            durationMs = 0,
+            file = file,
+        )
+        main.post { panel?.enqueue(clip) }
+    }
 
     private fun queryMaxVideoId(): Long {
         contentResolver.query(
@@ -170,23 +167,6 @@ class ClipWatcherService : Service() {
             "${MediaStore.Video.Media._ID} DESC"
         )?.use { c -> if (c.moveToFirst()) return c.getLong(0) }
         return 0L
-    }
-
-    /** Shows the panel for the most recent camera video, even if already handled. */
-    private fun showTestPanel() {
-        try {
-            val clip = queryClips("${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
-                arrayOf("DCIM/%"), "${MediaStore.Video.Media._ID} DESC", limit = 1).firstOrNull()
-            if (clip == null) {
-                main.post { MediaOps.toast(this, "No camera videos found. Record one first.") }
-            } else {
-                handled.add(clip.id)
-                main.post { panel?.enqueue(clip) }
-            }
-        } catch (e: Exception) {
-            Diag.error("test", e)
-            main.post { MediaOps.toast(this, "Test failed: ${e.message}") }
-        }
     }
 
     private fun queryClips(selection: String, args: Array<String>, sort: String, limit: Int = 50): List<Clip> {
@@ -199,167 +179,60 @@ class ClipWatcherService : Service() {
         )
         val out = mutableListOf<Clip>()
         contentResolver.query(VIDEOS_URI, projection, selection, args, sort)?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-            val takenCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
-            val addedCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
-            val durCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
             while (c.moveToNext() && out.size < limit) {
-                val taken = c.getLong(takenCol).takeIf { it > 0 }
-                    ?: (c.getLong(addedCol) * 1000L).takeIf { it > 0 }
+                val taken = c.getLong(2).takeIf { it > 0 }
+                    ?: (c.getLong(3) * 1000L).takeIf { it > 0 }
                     ?: System.currentTimeMillis()
                 out += Clip(
-                    id = c.getLong(idCol),
-                    displayName = c.getString(nameCol) ?: "clip.mp4",
+                    id = c.getLong(0),
+                    displayName = c.getString(1) ?: "clip.mp4",
                     takenMillis = taken,
-                    durationMs = c.getLong(durCol),
+                    durationMs = c.getLong(4),
                 )
             }
         }
         return out
     }
 
-    /** Records the newest video of any kind, so the status screen shows what Android reports. */
-    private fun updateNewestSeen() {
-        contentResolver.query(
-            VIDEOS_URI,
-            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.RELATIVE_PATH,
-                MediaStore.Video.Media.DISPLAY_NAME),
-            null, null, "${MediaStore.Video.Media._ID} DESC"
-        )?.use { c ->
-            Diag.newestSeen = if (c.moveToFirst()) {
-                "id ${c.getLong(0)} in ${c.getString(1)} (${c.getString(2)})"
-            } else "no videos visible"
-        }
-    }
-
-    private fun isVideoName(name: String): Boolean {
-        val n = name.lowercase()
-        return n.endsWith(".mp4") || n.endsWith(".mov") || n.endsWith(".3gp") || n.endsWith(".webm")
-    }
-
-    /** Videos the camera is still writing (IS_PENDING = 1). Not every phone exposes these. */
-    private fun queryPendingIds(): List<Long> {
-        val args = Bundle().apply {
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.Video.Media._ID} > ? AND ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? " +
-                    "AND ${MediaStore.MediaColumns.IS_PENDING} = 1"
-            )
-            putStringArray(
-                ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf(baselineId.toString(), "DCIM/%")
-            )
-            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
-        }
-        val ids = mutableListOf<Long>()
-        contentResolver.query(VIDEOS_URI, arrayOf(MediaStore.Video.Media._ID), args, null)?.use { c ->
-            while (c.moveToNext()) ids += c.getLong(0)
-        }
-        return ids
-    }
-
-    private fun startRecording(r: Recording, via: String) {
-        recording = r
-        Diag.recordingStarts++
-        Diag.lastStartVia = via
-        main.post { recordingBar?.show() }
-    }
-
-    /** Spots a recording starting, and clears it if the camera abandoned it. */
-    private fun trackRecording(finishedFound: Boolean) {
-        val pending = try {
-            queryPendingIds()
-        } catch (e: Exception) {
-            Diag.error("pending", e)
-            emptyList()
-        }
-        Diag.pendingSeen = pending.size
-        val current = recording
-        if (current == null) {
-            pending.firstOrNull { it !in handled }?.let { startRecording(Recording(it, null), "media") }
-            return
-        }
-        val alive = (current.pendingId != null && current.pendingId in pending) ||
-            (current.file?.exists() == true) || pending.isNotEmpty()
-        if (alive) {
-            current.lastAliveAt = System.currentTimeMillis()
-        } else if (!finishedFound && System.currentTimeMillis() - current.lastAliveAt > 5000) {
-            // Recording vanished without producing a clip (camera discarded it).
-            recording = null
-            main.post { recordingBar?.hide() }
-        }
-    }
-
-    /** Finds finished (not pending) videos in DCIM that we haven't handled yet. */
-    private fun checkForNewClips() {
+    /** Backup path: new finished videos in DCIM according to Android's media index. */
+    private fun checkIndex() {
         Diag.checks++
         Diag.lastCheckAt = System.currentTimeMillis()
-        try {
-            updateNewestSeen()
-        } catch (e: Exception) {
-            Diag.error("newest", e)
-        }
-        val projection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DATE_TAKEN,
-            MediaStore.Video.Media.DATE_ADDED,
-            MediaStore.Video.Media.DURATION,
-        )
-        // Pending (still recording) items are excluded from queries by default.
-        val selection = "${MediaStore.Video.Media._ID} > ? AND " +
-            "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(baselineId.toString(), "DCIM/%")
-
-        val found = mutableListOf<Clip>()
-        try {
-            contentResolver.query(
-                VIDEOS_URI, projection, selection, args, "${MediaStore.Video.Media._ID} ASC"
-            )?.use { c ->
-                val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                val takenCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
-                val addedCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
-                val durCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                while (c.moveToNext()) {
-                    val id = c.getLong(idCol)
-                    if (!handled.add(id)) continue
-                    val taken = c.getLong(takenCol).takeIf { it > 0 }
-                        ?: (c.getLong(addedCol) * 1000L).takeIf { it > 0 }
-                        ?: System.currentTimeMillis()
-                    found += Clip(
-                        id = id,
-                        displayName = c.getString(nameCol) ?: "clip.mp4",
-                        takenMillis = taken,
-                        durationMs = c.getLong(durCol),
-                    )
-                }
-            }
+        val found = try {
+            queryClips(
+                "${MediaStore.Video.Media._ID} > ? AND ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf(baselineId.toString(), "DCIM/%"),
+                "${MediaStore.Video.Media._ID} ASC"
+            )
         } catch (e: Exception) {
             Log.w(TAG, "Query failed", e)
             Diag.error("check", e)
             return
         }
+        found.lastOrNull()?.let { Diag.newestSeen = it.displayName }
 
-        trackRecording(finishedFound = found.isNotEmpty())
+        val fresh = found.filter { handledIds.add(it.id!!) && Handled.claim(it.displayName) }
+        if (fresh.isNotEmpty()) {
+            Diag.viaIndex += fresh.size
+            main.post { fresh.forEach { panel?.enqueue(it) } }
+        }
+    }
 
-        if (found.isNotEmpty()) {
-            Diag.clipsFound += found.size
-            recording = null
-            main.post {
-                // If "Cancel clip" was tapped while recording, discard instead of asking.
-                val cancel = recordingBar?.isCancelled == true
-                recordingBar?.hide()
-                found.forEachIndexed { i, clip ->
-                    if (cancel && i == found.lastIndex) {
-                        Diag.cancelled++
-                        MediaOps.discard(this, clip)
-                    } else {
-                        panel?.enqueue(clip)
-                    }
-                }
+    /** Shows the panel for the most recent camera video, for testing. */
+    private fun showTestPanel() {
+        try {
+            val clip = queryClips(
+                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?", arrayOf("DCIM/%"),
+                "${MediaStore.Video.Media._ID} DESC", limit = 1
+            ).firstOrNull()
+            if (clip == null) {
+                main.post { MediaOps.toast(this, "No camera videos found. Record one first.") }
+            } else {
+                handledIds.add(clip.id!!)
+                main.post { panel?.enqueue(clip) }
             }
+        } catch (e: Exception) {
+            Diag.error("test", e)
         }
     }
 
@@ -369,8 +242,8 @@ class ClipWatcherService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Clip watcher", NotificationManager.IMPORTANCE_LOW)
-                    .apply { description = "Shown while ClipTagger is watching for new clips" }
+                NotificationChannel(CHANNEL_ID, "Clip tagging", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "Shown while Sideline is ready to tag new clips" }
             )
         }
         val openApp = PendingIntent.getActivity(
@@ -383,8 +256,8 @@ class ClipWatcherService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("ClipTagger is on")
-            .setContentText("You'll be asked to tag each new video")
+            .setContentTitle("Sideline is on")
+            .setContentText("Stop a recording to tag it")
             .setContentIntent(openApp)
             .addAction(0, "Turn off", stop)
             .setOngoing(true)
@@ -393,7 +266,7 @@ class ClipWatcherService : Service() {
     }
 
     companion object {
-        private const val TAG = "ClipWatcher"
+        private const val TAG = "Sideline"
         private const val CHANNEL_ID = "watcher"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "com.cliptagger.app.STOP"

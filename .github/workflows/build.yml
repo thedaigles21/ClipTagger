@@ -25,7 +25,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ClipTagger.apk
+          cp app/build/outputs/apk/release/app-release.apk Sideline.apk
 
       # Publishes the APK as a "Latest" release so you can download it
       # straight from your phone: github.com/<you>/<repo>/releases/latest
@@ -33,6 +33,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: ClipTagger build ${{ github.run_number }}
+          name: Sideline build ${{ github.run_number }}
           make_latest: true
-          files: ClipTagger.apk
+          files: Sideline.apk

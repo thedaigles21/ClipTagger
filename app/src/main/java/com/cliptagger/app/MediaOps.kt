@@ -3,43 +3,56 @@ package com.cliptagger.app
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import java.util.concurrent.Executors
 
 /**
- * Renames or discards a clip.
+ * Renames or discards a clip, off the main thread.
  *
- * First tries directly (works when "All files access" is granted). If Android
- * refuses, it hands off to [MediaActionActivity], which asks Android for
- * permission. With "Media management" granted that approval is automatic
- * (no dialog), it just briefly takes focus from the camera.
+ * First tries directly (works with "All files access"). If Android refuses, it hands off
+ * to [MediaActionActivity], which asks Android for approval. With "Media management"
+ * granted that approval is automatic, though it briefly takes focus from the camera.
  */
 object MediaOps {
     private const val TAG = "MediaOps"
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
 
     fun rename(context: Context, clip: Clip, newName: String) {
-        if (tryRename(context, clip, newName)) {
-            toast(context, "Saved: $newName")
-        } else {
-            launchHelper(context, clip, MediaActionActivity.ACTION_RENAME, newName)
+        val app = context.applicationContext
+        Handled.claim(newName) // so our own rename doesn't pop up a new panel
+        io.execute {
+            val resolved = ClipResolver.resolve(app, clip)
+            when {
+                resolved == null -> toast(app, "Couldn't find the clip to rename")
+                tryRename(app, resolved, newName) -> toast(app, "Saved as $newName")
+                else -> launchHelper(app, resolved, MediaActionActivity.ACTION_RENAME, newName)
+            }
         }
     }
 
     fun discard(context: Context, clip: Clip) {
-        val permanent = Prefs(context).discardPermanently
-        if (tryDiscard(context, clip, permanent)) {
-            toast(context, if (permanent) "Clip deleted" else "Clip moved to Trash")
-        } else {
-            launchHelper(
-                context, clip,
-                if (permanent) MediaActionActivity.ACTION_DELETE else MediaActionActivity.ACTION_TRASH,
-                null
-            )
+        val app = context.applicationContext
+        val permanent = Prefs(app).discardPermanently
+        io.execute {
+            val resolved = ClipResolver.resolve(app, clip)
+            when {
+                resolved == null -> toast(app, "Couldn't find the clip to discard")
+                tryDiscard(app, resolved, permanent) ->
+                    toast(app, if (permanent) "Clip deleted" else "Clip moved to Trash")
+                else -> launchHelper(
+                    app, resolved,
+                    if (permanent) MediaActionActivity.ACTION_DELETE else MediaActionActivity.ACTION_TRASH,
+                    null
+                )
+            }
         }
     }
 
-    /** Returns true if the rename went through. */
     fun tryRename(context: Context, clip: Clip, newName: String): Boolean = try {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
         context.contentResolver.update(clip.uri, values, null, null) > 0
@@ -68,7 +81,7 @@ object MediaOps {
         val intent = Intent(context, MediaActionActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             putExtra(MediaActionActivity.EXTRA_ACTION, action)
-            putExtra(MediaActionActivity.EXTRA_CLIP_ID, clip.id)
+            putExtra(MediaActionActivity.EXTRA_CLIP_ID, clip.id ?: -1L)
             putExtra(MediaActionActivity.EXTRA_CLIP_NAME, clip.displayName)
             putExtra(MediaActionActivity.EXTRA_NEW_NAME, newName)
         }
@@ -76,11 +89,13 @@ object MediaOps {
             context.startActivity(intent)
         } catch (e: Exception) {
             Log.w(TAG, "Could not start helper", e)
-            toast(context, "Couldn't change the clip. Open ClipTagger and check permissions.")
+            toast(context, "Couldn't change the clip. Open Sideline and check permissions.")
         }
     }
 
+    /** Safe to call from any thread. */
     fun toast(context: Context, msg: String) {
-        Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
+        val app = context.applicationContext
+        main.post { Toast.makeText(app, msg, Toast.LENGTH_SHORT).show() }
     }
 }

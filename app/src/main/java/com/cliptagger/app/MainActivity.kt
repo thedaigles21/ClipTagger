@@ -13,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
@@ -22,10 +23,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputLayout
 import java.util.concurrent.Executors
 
-/** Setup screen: permissions, on/off switch, tag list, options. */
+/** Setup screen: on/off, permissions, tags, options, updates. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
@@ -64,18 +68,45 @@ class MainActivity : AppCompatActivity() {
             if (checked) {
                 if (requiredMissing()) {
                     setSwitch(false)
-                    MediaOps.toast(this, "Grant the required permissions first")
+                    MediaOps.toast(this, "Allow the permissions below first")
                 } else {
                     ClipWatcherService.start(this)
                 }
             } else {
                 ClipWatcherService.stop(this)
             }
+            renderHero()
         }
 
+        // Tags
+        val newTag = findViewById<EditText>(R.id.new_tag)
+        findViewById<TextInputLayout>(R.id.new_tag_layout).setEndIconOnClickListener { addTag(newTag) }
+        newTag.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) { addTag(newTag); true } else false
+        }
+
+        // Options
+        val discardSwitch = findViewById<MaterialSwitch>(R.id.discard_switch)
+        discardSwitch.isChecked = prefs.discardPermanently
+        discardSwitch.setOnCheckedChangeListener { _, checked -> prefs.discardPermanently = checked }
+
+        // Updates
+        findViewById<TextView>(R.id.version).text = "Version ${Updater.installedBuild(this)}"
+        findViewById<MaterialButton>(R.id.update).setOnClickListener { onUpdateTapped() }
+        checkForUpdate(quiet = true)
+
+        // Troubleshooting (collapsed by default)
+        val body = findViewById<View>(R.id.trouble_body)
+        val chevron = findViewById<ImageView>(R.id.trouble_chevron)
+        findViewById<View>(R.id.trouble_header).setOnClickListener {
+            val open = body.visibility != View.VISIBLE
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            chevron.animate().rotation(if (open) 180f else 0f).setDuration(200).start()
+            if (open) renderStatus()
+        }
         findViewById<MaterialButton>(R.id.test_panel).setOnClickListener {
             if (requiredMissing()) {
-                MediaOps.toast(this, "Grant the required permissions first")
+                MediaOps.toast(this, "Allow the permissions above first")
             } else {
                 if (!ClipWatcherService.running) {
                     ClipWatcherService.start(this)
@@ -84,22 +115,7 @@ class MainActivity : AppCompatActivity() {
                 ClipWatcherService.showTest(this)
             }
         }
-        findViewById<TextView>(R.id.version).text = "Version build ${Updater.installedBuild(this)}"
-        findViewById<MaterialButton>(R.id.update).setOnClickListener { onUpdateTapped() }
-        checkForUpdate(quiet = true)
-
-        findViewById<MaterialButton>(R.id.refresh_status).setOnClickListener { refresh() }
-
-        val newTag = findViewById<EditText>(R.id.new_tag)
-        val add = { addTag(newTag) }
-        findViewById<MaterialButton>(R.id.add_tag).setOnClickListener { add() }
-        newTag.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) { add(); true } else false
-        }
-
-        val discardSwitch = findViewById<MaterialSwitch>(R.id.discard_switch)
-        discardSwitch.isChecked = prefs.discardPermanently
-        discardSwitch.setOnCheckedChangeListener { _, checked -> prefs.discardPermanently = checked }
+        findViewById<MaterialButton>(R.id.refresh_status).setOnClickListener { renderStatus() }
     }
 
     override fun onResume() {
@@ -113,9 +129,40 @@ class MainActivity : AppCompatActivity() {
             ClipWatcherService.start(this)
         }
         setSwitch(prefs.watcherEnabled && !requiredMissing())
+        renderHero()
         renderPermissions()
         renderTags()
+        renderStatus()
+    }
+
+    private fun renderStatus() {
         findViewById<TextView>(R.id.status).text = Diag.summary(ClipWatcherService.running)
+    }
+
+    /** The big card at the top: colour and text follow the on/off state. */
+    private fun renderHero() {
+        val on = watchSwitch.isChecked
+        val missing = requiredMissing()
+        val (title, body) = when {
+            missing -> R.string.hero_setup_title to R.string.hero_setup_body
+            on -> R.string.hero_on_title to R.string.hero_on_body
+            else -> R.string.hero_off_title to R.string.hero_off_body
+        }
+        val bgAttr = if (on) com.google.android.material.R.attr.colorPrimaryContainer
+        else com.google.android.material.R.attr.colorSurfaceContainerHigh
+        val fgAttr = if (on) com.google.android.material.R.attr.colorOnPrimaryContainer
+        else com.google.android.material.R.attr.colorOnSurface
+        val card = findViewById<MaterialCardView>(R.id.hero)
+        card.setCardBackgroundColor(MaterialColors.getColor(card, bgAttr))
+        val fg = MaterialColors.getColor(card, fgAttr)
+        findViewById<TextView>(R.id.hero_title).apply { setText(title); setTextColor(fg) }
+        findViewById<TextView>(R.id.hero_body).apply { setText(body); setTextColor(fg) }
+    }
+
+    private fun setSwitch(on: Boolean) {
+        settingSwitch = true
+        watchSwitch.isChecked = on
+        settingSwitch = false
     }
 
     // ---- Updates ----------------------------------------------------------
@@ -130,15 +177,12 @@ class MainActivity : AppCompatActivity() {
                 val latest = result.getOrNull()
                 if (latest != null && latest.build > Updater.installedBuild(this)) {
                     available = latest
-                    button.text = "Install build ${latest.build}"
+                    button.text = "Install version ${latest.build}"
                 } else {
                     available = null
                     button.text = getString(R.string.check_update)
                     if (!quiet) {
-                        MediaOps.toast(
-                            this,
-                            result.exceptionOrNull()?.message ?: "You're on the latest version"
-                        )
+                        MediaOps.toast(this, result.exceptionOrNull()?.message ?: "You're up to date")
                     }
                 }
             }
@@ -148,7 +192,7 @@ class MainActivity : AppCompatActivity() {
     private fun onUpdateTapped() {
         val release = available ?: return checkForUpdate(quiet = false)
         if (!packageManager.canRequestPackageInstalls()) {
-            MediaOps.toast(this, "Allow ClipTagger to install updates, then tap the button again")
+            MediaOps.toast(this, "Allow Sideline to install updates, then tap again")
             openSpecialAccess(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
             return
         }
@@ -159,16 +203,10 @@ class MainActivity : AppCompatActivity() {
             val result = runCatching { Updater.downloadAndInstall(this, release) }
             runOnUiThread {
                 button.isEnabled = true
-                button.text = "Install build ${release.build}"
+                button.text = "Install version ${release.build}"
                 result.exceptionOrNull()?.let { MediaOps.toast(this, "Update failed: ${it.message}") }
             }
         }
-    }
-
-    private fun setSwitch(on: Boolean) {
-        settingSwitch = true
-        watchSwitch.isChecked = on
-        settingSwitch = false
     }
 
     // ---- Permissions ------------------------------------------------------
@@ -201,11 +239,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSpecialAccess(action: String) {
-        val intent = Intent(action, Uri.parse("package:$packageName"))
         try {
-            startActivity(intent)
+            startActivity(Intent(action, Uri.parse("package:$packageName")))
         } catch (e: Exception) {
-            // Some screens don't accept a package; fall back to the app's info page.
             startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             )
@@ -213,42 +249,45 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderPermissions() {
-        permissionsBox.removeAllViews()
-        addPermissionRow(
-            "Videos", "Required. Lets the app see new clips. Choose \"Allow all\".",
-            hasVideos()
-        ) { requestRuntimePermissions() }
-        addPermissionRow(
-            "Display over other apps", "Required. Shows the tag panel on top of the camera.",
-            hasOverlay()
-        ) { openSpecialAccess(Settings.ACTION_MANAGE_OVERLAY_PERMISSION) }
-        addPermissionRow(
-            "Notifications", "Recommended. Shows that the watcher is on, with a Turn off button.",
-            hasNotifications()
-        ) { requestRuntimePermissions() }
-        addPermissionRow(
-            "Media management", "Recommended. Renames and discards without a confirm dialog each time.",
-            hasMediaManagement()
-        ) { openSpecialAccess(Settings.ACTION_REQUEST_MANAGE_MEDIA) }
-        addPermissionRow(
-            "All files access", "Optional. Saves without briefly interrupting the camera.",
-            hasAllFiles()
-        ) { openSpecialAccess(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION) }
-    }
+        data class Perm(val title: String, val desc: String, val granted: Boolean, val grant: () -> Unit)
+        val perms = listOf(
+            Perm("Videos", "Required · see new clips. Choose \"Allow all\".", hasVideos()) {
+                requestRuntimePermissions()
+            },
+            Perm("Display over other apps", "Required · show tags over the camera", hasOverlay()) {
+                openSpecialAccess(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+            },
+            Perm("All files access", "Makes the pop-up instant", hasAllFiles()) {
+                openSpecialAccess(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            },
+            Perm("Media management", "Rename and discard without asking", hasMediaManagement()) {
+                openSpecialAccess(Settings.ACTION_REQUEST_MANAGE_MEDIA)
+            },
+            Perm("Notifications", "Shows when Sideline is on", hasNotifications()) {
+                requestRuntimePermissions()
+            },
+        )
+        // Once everything is allowed, the whole section disappears.
+        val allGranted = perms.all { it.granted }
+        findViewById<View>(R.id.permissions_title).visibility = if (allGranted) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.permissions_card).visibility = if (allGranted) View.GONE else View.VISIBLE
 
-    private fun addPermissionRow(title: String, desc: String, granted: Boolean, onGrant: () -> Unit) {
-        val row = LayoutInflater.from(this).inflate(R.layout.item_permission_row, permissionsBox, false)
-        row.findViewById<TextView>(R.id.perm_title).text = title
-        row.findViewById<TextView>(R.id.perm_desc).text = desc
-        val btn = row.findViewById<MaterialButton>(R.id.perm_button)
-        if (granted) {
-            btn.text = getString(R.string.granted)
-            btn.isEnabled = false
-        } else {
-            btn.text = getString(R.string.grant)
-            btn.setOnClickListener { onGrant() }
+        permissionsBox.removeAllViews()
+        perms.forEach { p ->
+            val row = LayoutInflater.from(this).inflate(R.layout.item_permission_row, permissionsBox, false)
+            row.findViewById<TextView>(R.id.perm_title).text = p.title
+            row.findViewById<TextView>(R.id.perm_desc).text = p.desc
+            val btn = row.findViewById<MaterialButton>(R.id.perm_button)
+            val check = row.findViewById<ImageView>(R.id.perm_check)
+            if (p.granted) {
+                btn.visibility = View.GONE
+                check.visibility = View.VISIBLE
+            } else {
+                btn.text = getString(R.string.grant)
+                btn.setOnClickListener { p.grant() }
+            }
+            permissionsBox.addView(row)
         }
-        permissionsBox.addView(row)
     }
 
     // ---- Tags -------------------------------------------------------------
@@ -270,7 +309,11 @@ class MainActivity : AppCompatActivity() {
         if (tags.isEmpty()) {
             val empty = TextView(this).apply {
                 text = getString(R.string.tags_empty)
-                setPadding(0, 16, 0, 16)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(
+                    MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
+                )
+                setPadding(0, 24, 0, 8)
             }
             tagList.addView(empty)
             return

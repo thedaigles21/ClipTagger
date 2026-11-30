@@ -3,7 +3,9 @@ package com.cliptagger.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
+import android.media.ThumbnailUtils
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.Size
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -11,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -20,7 +23,9 @@ import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.color.DynamicColors
 import java.util.ArrayDeque
+import java.util.Date
 import java.util.concurrent.Executors
 
 /**
@@ -30,11 +35,15 @@ import java.util.concurrent.Executors
  */
 class TagPanel(context: Context) {
 
-    private val ctx = ContextThemeWrapper(context, R.style.Theme_ClipTagger)
+    // Wallpaper-matched colours on Android 12+, like Pixel's own apps.
+    private val ctx: Context = DynamicColors.wrapContextIfAvailable(
+        ContextThemeWrapper(context, R.style.Theme_Sideline)
+    )
     private val wm = context.getSystemService(WindowManager::class.java)
     private val prefs = Prefs(context)
     private val queue = ArrayDeque<Clip>()
     private val thumbExecutor = Executors.newSingleThreadExecutor()
+    private val emphasized = PathInterpolator(0.05f, 0.7f, 0.1f, 1f) // Material 3 "emphasized decelerate"
 
     private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
@@ -47,15 +56,15 @@ class TagPanel(context: Context) {
 
     fun dismissAll() {
         queue.clear()
-        hide()
+        hide(animate = false)
         thumbExecutor.shutdownNow()
     }
 
     private fun showNext() {
-        hide()
+        hide(animate = true)
         val clip = queue.pollFirst() ?: return
         if (!Settings.canDrawOverlays(ctx)) {
-            MediaOps.toast(ctx, "ClipTagger needs 'Display over other apps' to show tags")
+            MediaOps.toast(ctx, "Sideline needs 'Display over other apps' to show tags")
             queue.clear()
             return
         }
@@ -78,11 +87,13 @@ class TagPanel(context: Context) {
         val chips = v.findViewById<ChipGroup>(R.id.chips)
         val extra = v.findViewById<EditText>(R.id.extra)
         val title = v.findViewById<TextView>(R.id.title)
+        val subtitle = v.findViewById<TextView>(R.id.subtitle)
         val thumb = v.findViewById<ImageView>(R.id.thumb)
         val noTags = v.findViewById<TextView>(R.id.no_tags)
 
-        title.text = if (clip.durationMs > 0) ctx.getString(R.string.panel_title, clip.durationLabel)
-        else ctx.getString(R.string.panel_title_plain)
+        title.text = ctx.getString(R.string.panel_title_plain)
+        val time = DateFormat.getTimeFormat(ctx).format(Date(clip.takenMillis))
+        subtitle.text = if (clip.durationMs > 0) "$time · ${clip.durationLabel}" else time
 
         // Tag chips, pre-selecting whatever was used on the last clip.
         val allTags = prefs.tags
@@ -129,14 +140,19 @@ class TagPanel(context: Context) {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP
-            // Leaves room above for the recording bar if you start filming again.
-            y = (ctx.resources.displayMetrics.density * 104).toInt()
+            y = (ctx.resources.displayMetrics.density * 40).toInt()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         }
         view = v
         params = lp
         wm.addView(v, lp)
         updateQueueLabel()
+
+        // Slide down and fade in.
+        val d = ctx.resources.displayMetrics.density
+        v.alpha = 0f
+        v.translationY = -24 * d
+        v.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(emphasized).start()
     }
 
     private fun enableKeyboard(field: EditText) {
@@ -167,21 +183,20 @@ class TagPanel(context: Context) {
     private fun updatePreview(v: View, clip: Clip) {
         val tags = selectedTags(v)
         val extra = v.findViewById<EditText>(R.id.extra).text.toString()
-        val preview = v.findViewById<TextView>(R.id.preview)
-        preview.text = if (tags.isEmpty() && extra.isBlank()) {
+        v.findViewById<TextView>(R.id.preview).text = if (tags.isEmpty() && extra.isBlank()) {
             ctx.getString(R.string.preview_none)
         } else {
             ClipNamer.build(clip, tags, extra)
         }
+        v.findViewById<MaterialButton>(R.id.btn_save).isEnabled = tags.isNotEmpty() || extra.isNotBlank()
     }
 
     private fun save(v: View, clip: Clip) {
         val tags = selectedTags(v)
         val extra = v.findViewById<EditText>(R.id.extra).text.toString()
+        if (tags.isEmpty() && extra.isBlank()) return
         prefs.lastSelected = tags
-        if (tags.isNotEmpty() || extra.isNotBlank()) {
-            MediaOps.rename(ctx, clip, ClipNamer.build(clip, tags, extra))
-        }
+        MediaOps.rename(ctx, clip, ClipNamer.build(clip, tags, extra))
         showNext()
     }
 
@@ -189,8 +204,11 @@ class TagPanel(context: Context) {
         val appCtx = ctx.applicationContext
         try {
             thumbExecutor.execute {
+                val size = Size(320, 180)
                 val bmp = try {
-                    appCtx.contentResolver.loadThumbnail(clip.uri, Size(320, 180), null)
+                    val f = clip.file
+                    if (f != null) ThumbnailUtils.createVideoThumbnail(f, size, null)
+                    else appCtx.contentResolver.loadThumbnail(clip.uri, size, null)
                 } catch (e: Exception) {
                     null
                 }
@@ -206,13 +224,24 @@ class TagPanel(context: Context) {
         label.text = ctx.getString(R.string.queue_label, queue.size)
     }
 
-    private fun hide() {
+    private fun hide(animate: Boolean) {
         view?.let { v ->
             try {
                 ctx.getSystemService(InputMethodManager::class.java)
                     .hideSoftInputFromWindow(v.windowToken, 0)
-                wm.removeView(v)
             } catch (_: Exception) {
+            }
+            val remove = {
+                try {
+                    wm.removeView(v)
+                } catch (_: Exception) {
+                }
+            }
+            if (animate) {
+                v.animate().alpha(0f).translationY(-12 * ctx.resources.displayMetrics.density)
+                    .setDuration(150).withEndAction(remove).start()
+            } else {
+                remove()
             }
         }
         view = null

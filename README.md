@@ -1,4 +1,6 @@
-# ClipTagger
+# Sideline
+
+(Formerly ClipTagger.)
 
 You film with the normal Pixel Camera. Each time you stop recording, a small panel pops up over the camera:
 

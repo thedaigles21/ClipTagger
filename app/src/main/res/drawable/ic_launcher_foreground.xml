@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A bold white tag, tilted, with a red "record" dot as its hole. Fits the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M34,34h22l20,20 -22,22 -20,-20V34zM44,40a4,4 0,1 0,0 8a4,4 0,1 0,0 -8z" />
-    <path android:fillColor="#FFFFC107"
-        android:pathData="M66,24a6,6 0,1 0,0 12a6,6 0,1 0,0 -12z" />
+    <group android:pivotX="54" android:pivotY="54" android:rotation="40" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="@color/icon_tag"
+            android:pathData="M42,36 L74,36 Q80,36 80,42 L80,66 Q80,72 74,72 L42,72 Q39.5,72 37.8,70.2 L27,58.2 Q24.4,54 27,49.8 L37.8,37.8 Q39.5,36 42,36 Z" />
+        <path android:fillColor="@color/icon_dot"
+            android:pathData="M44,54 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0" />
+    </group>
 </vector>
