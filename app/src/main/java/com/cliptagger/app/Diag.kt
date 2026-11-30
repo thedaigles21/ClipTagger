@@ -20,8 +20,6 @@ object Diag {
     @Volatile var folderWatch: String = "not started"
     @Volatile var fileEvents: Int = 0
     @Volatile var lastError: String = "none"
-    @Volatile var uploaded: Int = 0
-    @Volatile var moved: Int = 0
 
     fun error(where: String, e: Throwable) {
         lastError = "${fmt.format(Date())} $where: ${e.javaClass.simpleName}: ${e.message}"
@@ -34,7 +32,6 @@ object Diag {
         appendLine("Folder events: $fileEvents")
         appendLine("Clips found: via folder $viaFolder, via index $viaIndex")
         appendLine("Panels shown: $panelsShown")
-        appendLine("Moved out of Camera: $moved · Uploaded: $uploaded")
         appendLine("Checks: $checks (last ${if (lastCheckAt > 0) fmt.format(Date(lastCheckAt)) else "never"})")
         appendLine("Index signals: $observerEvents")
         appendLine("Newest video: $newestSeen")

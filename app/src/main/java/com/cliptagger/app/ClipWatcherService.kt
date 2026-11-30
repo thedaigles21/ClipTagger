@@ -24,7 +24,7 @@ import androidx.core.content.ContextCompat
 import java.io.File
 
 /**
- * Foreground service that spots each finished camera video and pops up the tag panel.
+ * Foreground service that spots each finished camera video and pops up Delete / Keep.
  *
  * Fastest path: watch the camera folder for a video file finishing (needs "All files
  * access"). Backup paths: Android's media-index change signal, and a check every second.
@@ -37,7 +37,7 @@ class ClipWatcherService : Service() {
 
     private var baselineId = 0L
     private val handledIds = mutableSetOf<Long>()
-    private var panel: TagPanel? = null
+    private var panel: ClipPrompt? = null
 
     private val cameraDir: File =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Camera")
@@ -78,7 +78,7 @@ class ClipWatcherService : Service() {
         super.onCreate()
         workerThread = HandlerThread("clip-watcher").also { it.start() }
         worker = Handler(workerThread.looper)
-        panel = TagPanel(this)
+        panel = ClipPrompt(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -105,6 +105,11 @@ class ClipWatcherService : Service() {
                     Diag.error("start", e)
                 }
                 if (Environment.isExternalStorageManager() && cameraDir.isDirectory) {
+                    try {
+                        returnHeldClips()
+                    } catch (e: Exception) {
+                        Diag.error("return held", e)
+                    }
                     folderObserver.startWatching()
                     Diag.folderWatch = "on"
                 } else {
@@ -151,33 +156,29 @@ class ClipWatcherService : Service() {
         if (!file.exists() || file.length() == 0L) return
         if (!Handled.claim(name)) return
         Diag.viaFolder++
-        val clip = holdForUpload(Clip(
+        val clip = Clip(
             id = null,
             displayName = name,
             takenMillis = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
             durationMs = 0,
             file = file,
-        ))
+        )
         main.post { panel?.enqueue(clip) }
     }
 
     /**
-     * When Google Photos uploads are on, moves the clip out of the Camera folder at once so
-     * Photos' own backup doesn't also upload a caption-less copy. Sideline uploads it instead.
+     * Earlier versions could hold clips in Movies/Sideline for uploading. Put any that are
+     * left back in the Camera folder so Google Photos backs them up as usual.
      */
-    private fun holdForUpload(clip: Clip): Clip {
-        if (!PhotosUploader.active(this)) return clip
-        val src = clip.file ?: File(cameraDir, clip.displayName)
-        if (!src.exists()) return clip
-        val dir = PhotosUploader.holdingDir.apply { mkdirs() }
-        val dst = File(dir, clip.displayName)
-        return if (src.renameTo(dst)) {
-            Diag.moved++
-            clip.copy(id = null, file = dst)
-        } else {
-            Diag.lastError = "Couldn't move ${clip.displayName} out of Camera"
-            clip
+    private fun returnHeldClips() {
+        val held = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Sideline")
+        val files = held.listFiles() ?: return
+        for (f in files) {
+            if (!f.isFile || !isVideoName(f.name)) continue
+            Handled.claim(f.name) // don't prompt for these
+            if (!f.renameTo(File(cameraDir, f.name))) Diag.lastError = "Couldn't move back ${f.name}"
         }
+        if (held.listFiles()?.isEmpty() == true) held.delete()
     }
 
     private fun queryMaxVideoId(): Long {
@@ -231,7 +232,6 @@ class ClipWatcherService : Service() {
         found.lastOrNull()?.let { Diag.newestSeen = it.displayName }
 
         val fresh = found.filter { handledIds.add(it.id!!) && Handled.claim(it.displayName) }
-            .map { holdForUpload(it) }
         if (fresh.isNotEmpty()) {
             Diag.viaIndex += fresh.size
             main.post { fresh.forEach { panel?.enqueue(it) } }
@@ -262,8 +262,8 @@ class ClipWatcherService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Clip tagging", NotificationManager.IMPORTANCE_LOW)
-                    .apply { description = "Shown while Sideline is ready to tag new clips" }
+                NotificationChannel(CHANNEL_ID, "Clip watcher", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "Shown while Sideline is watching for new clips" }
             )
         }
         val openApp = PendingIntent.getActivity(
@@ -277,7 +277,7 @@ class ClipWatcherService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Sideline is on")
-            .setContentText("Stop a recording to tag it")
+            .setContentText("Stop a recording to keep or delete it")
             .setContentIntent(openApp)
             .addAction(0, "Turn off", stop)
             .setOngoing(true)

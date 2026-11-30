@@ -1,46 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Sideline</string>
-    <string name="tagline">Tag every clip the moment you stop recording.</string>
+    <string name="tagline">Keep or delete each clip the moment you stop recording.</string>
 
-    <string name="hero_on_title">Ready to tag</string>
-    <string name="hero_on_body">Film with Pixel Camera as usual. When you stop, your tags pop up.</string>
-    <string name="hero_off_title">Tagging is off</string>
-    <string name="hero_off_body">Turn on to get the tag panel after every video.</string>
+    <string name="hero_on_title">Ready</string>
+    <string name="hero_on_body">Film with Pixel Camera as usual. When you stop, choose Keep or Delete.</string>
+    <string name="hero_off_title">Sideline is off</string>
+    <string name="hero_off_body">Turn on to get Keep / Delete after every video.</string>
     <string name="hero_setup_title">Finish setup</string>
     <string name="hero_setup_body">Allow the permissions below to get started.</string>
 
-    <string name="section_tags">Tags</string>
     <string name="section_permissions">Permissions</string>
     <string name="section_options">Options</string>
-    <string name="section_photos">Google Photos</string>
-    <string name="photos_title">Upload with tags as captions</string>
-    <string name="photos_help">Makes tags searchable in Google Photos (e.g. search \"Daniela\"). Sideline moves each new clip out of the Camera folder, so Photos doesn\'t back it up twice, then uploads it with your tags as the caption, into a Sideline album. Skipped clips are uploaded without a caption.</string>
-    <string name="photos_connect">Connect Google Photos</string>
-    <string name="wifi_only">Upload on Wi-Fi only</string>
     <string name="section_about">App</string>
-    <string name="tags_help">Shown as buttons after each clip. Filenames use this order, so put names first.</string>
-    <string name="tags_empty">No tags yet. Try your kids\' names, the sport, and moments like Goal or Save.</string>
-    <string name="new_tag_hint">Add a tag</string>
-    <string name="add">Add</string>
     <string name="grant">Allow</string>
-    <string name="move_up">Move up</string>
-    <string name="move_down">Move down</string>
-    <string name="delete_tag">Delete tag</string>
-    <string name="discard_permanent">Delete discarded clips immediately</string>
-    <string name="discard_help">When off, discarded clips go to Trash and are cleared after 30 days.</string>
+    <string name="discard_permanent">Skip the Trash</string>
+    <string name="discard_help">When off, deleted clips go to Trash first (cleared after 30 days), so a mis-tap can be undone.</string>
     <string name="check_update">Check for update</string>
     <string name="troubleshooting">Troubleshooting</string>
-    <string name="test_panel">Show test panel</string>
+    <string name="test_panel">Show test pop-up</string>
     <string name="refresh">Refresh</string>
 
-    <string name="panel_title_plain">New clip</string>
+    <string name="prompt_title">Keep this clip?</string>
+    <string name="delete">Delete</string>
+    <string name="keep">Keep</string>
+    <string name="auto_keep_title">Hide pop-up automatically</string>
+    <string name="auto_keep_help">If you don\'t tap anything, the clip is kept.</string>
+    <string name="auto_off">Never</string>
+    <string name="auto_3">3 s</string>
+    <string name="auto_6">6 s</string>
+    <string name="auto_10">10 s</string>
     <string name="queue_label">+%1$d more</string>
-    <string name="no_tags_hint">No tags yet. Add some in Sideline, or type below.</string>
-    <string name="extra_hint">Add words</string>
-    <string name="preview_none">Pick a tag to name this clip</string>
     <string name="thumb_desc">Clip preview</string>
-    <string name="discard">Discard</string>
-    <string name="skip">Skip</string>
-    <string name="save">Save</string>
 </resources>

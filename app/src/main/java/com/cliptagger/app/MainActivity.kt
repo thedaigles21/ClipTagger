@@ -11,34 +11,28 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.textfield.TextInputLayout
 import java.util.concurrent.Executors
 
-/** Setup screen: on/off, permissions, tags, options, updates. */
+/** Setup screen: on/off, permissions, options, updates. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var watchSwitch: MaterialSwitch
     private lateinit var permissionsBox: LinearLayout
-    private lateinit var tagList: LinearLayout
     private var settingSwitch = false
     private val bg = Executors.newSingleThreadExecutor()
     private var available: Updater.Release? = null
@@ -46,18 +40,6 @@ class MainActivity : AppCompatActivity() {
     private val requestRuntime = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refresh() }
-
-    private val photosConsent = registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        try {
-            val r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data)
-            onPhotosAuthorized(r)
-        } catch (e: Exception) {
-            MediaOps.toast(this, "Google Photos not connected: ${e.message}")
-            renderPhotos()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -76,7 +58,6 @@ class MainActivity : AppCompatActivity() {
 
         watchSwitch = findViewById(R.id.watch_switch)
         permissionsBox = findViewById(R.id.permissions)
-        tagList = findViewById(R.id.tag_list)
 
         watchSwitch.setOnCheckedChangeListener { _, checked ->
             if (settingSwitch) return@setOnCheckedChangeListener
@@ -93,35 +74,25 @@ class MainActivity : AppCompatActivity() {
             renderHero()
         }
 
-        // Tags
-        val newTag = findViewById<EditText>(R.id.new_tag)
-        findViewById<TextInputLayout>(R.id.new_tag_layout).setEndIconOnClickListener { addTag(newTag) }
-        newTag.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) { addTag(newTag); true } else false
-        }
-
-        // Google Photos
-        findViewById<MaterialButton>(R.id.photos_connect).setOnClickListener { connectPhotos() }
-        findViewById<MaterialSwitch>(R.id.photos_switch).setOnCheckedChangeListener { b, checked ->
-            if (settingSwitch) return@setOnCheckedChangeListener
-            if (checked && !hasAllFiles()) {
-                b.isChecked = false
-                MediaOps.toast(this, "Needs All files access to keep clips out of the Camera folder")
-                openSpecialAccess(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            } else if (checked && !prefs.photosConnected) {
-                b.isChecked = false
-                connectPhotos(enableAfter = true)
-            } else {
-                prefs.photosUpload = checked
-            }
-            renderPhotos()
-        }
-        findViewById<MaterialSwitch>(R.id.wifi_switch).apply {
-            isChecked = prefs.uploadWifiOnly
-            setOnCheckedChangeListener { _, checked -> prefs.uploadWifiOnly = checked }
-        }
-
         // Options
+        val autoKeep = findViewById<MaterialButtonToggleGroup>(R.id.auto_keep)
+        autoKeep.check(
+            when (prefs.autoKeepSeconds) {
+                0 -> R.id.auto_off
+                3 -> R.id.auto_3
+                10 -> R.id.auto_10
+                else -> R.id.auto_6
+            }
+        )
+        autoKeep.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            prefs.autoKeepSeconds = when (id) {
+                R.id.auto_off -> 0
+                R.id.auto_3 -> 3
+                R.id.auto_10 -> 10
+                else -> 6
+            }
+        }
         val discardSwitch = findViewById<MaterialSwitch>(R.id.discard_switch)
         discardSwitch.isChecked = prefs.discardPermanently
         discardSwitch.setOnCheckedChangeListener { _, checked -> prefs.discardPermanently = checked }
@@ -167,68 +138,7 @@ class MainActivity : AppCompatActivity() {
         setSwitch(prefs.watcherEnabled && !requiredMissing())
         renderHero()
         renderPermissions()
-        renderTags()
-        renderPhotos()
         renderStatus()
-    }
-
-    // ---- Google Photos ----------------------------------------------------
-
-    private var enableAfterConnect = false
-
-    private fun connectPhotos(enableAfter: Boolean = false) {
-        enableAfterConnect = enableAfter
-        Identity.getAuthorizationClient(this).authorize(PhotosUploader.authRequest())
-            .addOnSuccessListener { r ->
-                val pi = r.pendingIntent
-                if (r.hasResolution() && pi != null) {
-                    photosConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                } else {
-                    onPhotosAuthorized(r)
-                }
-            }
-            .addOnFailureListener { e ->
-                MediaOps.toast(this, "Couldn't connect: ${e.message}")
-                Diag.error("photos connect", e)
-            }
-    }
-
-    private fun onPhotosAuthorized(r: AuthorizationResult) {
-        if (r.accessToken.isNullOrEmpty()) {
-            MediaOps.toast(this, "Google Photos not connected")
-        } else {
-            prefs.photosConnected = true
-            if (enableAfterConnect && hasAllFiles()) prefs.photosUpload = true
-            MediaOps.toast(this, "Google Photos connected")
-        }
-        renderPhotos()
-    }
-
-    private fun renderPhotos() {
-        val connected = prefs.photosConnected
-        val on = prefs.photosUpload && connected && hasAllFiles()
-        settingSwitch = true
-        findViewById<MaterialSwitch>(R.id.photos_switch).isChecked = on
-        settingSwitch = false
-        findViewById<MaterialButton>(R.id.photos_connect).apply {
-            text = if (connected) "Reconnect Google Photos" else getString(R.string.photos_connect)
-            visibility = View.VISIBLE
-        }
-        findViewById<View>(R.id.wifi_switch).visibility = if (on) View.VISIBLE else View.GONE
-        val status = findViewById<TextView>(R.id.photos_status)
-        status.text = when {
-            !connected -> "Not connected"
-            !on -> "Off"
-            else -> "On"
-        }
-        if (on) {
-            bg.execute {
-                val n = PhotosUploader.pendingCount(this)
-                runOnUiThread {
-                    if (n > 0) status.text = "On · $n uploading"
-                }
-            }
-        }
     }
 
     private fun renderStatus() {
@@ -350,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             Perm("Videos", "Required · see new clips. Choose \"Allow all\".", hasVideos()) {
                 requestRuntimePermissions()
             },
-            Perm("Display over other apps", "Required · show tags over the camera", hasOverlay()) {
+            Perm("Display over other apps", "Required · show the pop-up over the camera", hasOverlay()) {
                 openSpecialAccess(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
             },
             Perm("All files access", "Makes the pop-up instant", hasAllFiles()) {
@@ -383,52 +293,6 @@ class MainActivity : AppCompatActivity() {
                 btn.setOnClickListener { p.grant() }
             }
             permissionsBox.addView(row)
-        }
-    }
-
-    // ---- Tags -------------------------------------------------------------
-
-    private fun addTag(field: EditText) {
-        val text = field.text.toString()
-        if (text.isBlank()) return
-        if (prefs.addTag(text)) {
-            field.setText("")
-            renderTags()
-        } else {
-            MediaOps.toast(this, "That tag already exists")
-        }
-    }
-
-    private fun renderTags() {
-        tagList.removeAllViews()
-        val tags = prefs.tags
-        if (tags.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = getString(R.string.tags_empty)
-                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
-                setTextColor(
-                    MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
-                )
-                setPadding(0, 24, 0, 8)
-            }
-            tagList.addView(empty)
-            return
-        }
-        tags.forEachIndexed { i, tag ->
-            val row = LayoutInflater.from(this).inflate(R.layout.item_tag_row, tagList, false)
-            row.findViewById<TextView>(R.id.tag_name).text = tag
-            row.findViewById<MaterialButton>(R.id.up).apply {
-                isEnabled = i > 0
-                setOnClickListener { prefs.moveTag(tag, -1); renderTags() }
-            }
-            row.findViewById<MaterialButton>(R.id.down).apply {
-                isEnabled = i < tags.size - 1
-                setOnClickListener { prefs.moveTag(tag, +1); renderTags() }
-            }
-            row.findViewById<MaterialButton>(R.id.delete).setOnClickListener {
-                prefs.removeTag(tag); renderTags()
-            }
-            tagList.addView(row)
         }
     }
 }

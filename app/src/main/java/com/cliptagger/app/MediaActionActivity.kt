@@ -8,28 +8,19 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
 /**
- * Invisible screen that asks Android to approve a rename / trash / delete.
+ * Invisible screen that asks Android to approve a trash / delete.
  * With "Media management" access granted, Android approves instantly with no dialog.
  */
 class MediaActionActivity : ComponentActivity() {
 
     private lateinit var action: String
     private lateinit var clip: Clip
-    private var newName: String? = null
 
     private val launcher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             when (action) {
-                ACTION_RENAME -> {
-                    val name = newName
-                    if (name != null && MediaOps.tryRename(this, clip, name)) {
-                        MediaOps.toast(this, "Saved: $name")
-                    } else {
-                        MediaOps.toast(this, "Couldn't rename the clip")
-                    }
-                }
                 // For trash and delete, approving the request already did the work.
                 ACTION_TRASH -> MediaOps.toast(this, "Clip moved to Trash")
                 ACTION_DELETE -> MediaOps.toast(this, "Clip deleted")
@@ -51,7 +42,6 @@ class MediaActionActivity : ComponentActivity() {
             takenMillis = 0L,
             durationMs = 0L,
         )
-        newName = intent.getStringExtra(EXTRA_NEW_NAME)
 
         // On rotation/recreation the request is already in flight.
         if (savedInstanceState != null) return
@@ -59,7 +49,6 @@ class MediaActionActivity : ComponentActivity() {
         val uris = listOf(clip.uri)
         val pending = try {
             when (action) {
-                ACTION_RENAME -> MediaStore.createWriteRequest(contentResolver, uris)
                 ACTION_TRASH -> MediaStore.createTrashRequest(contentResolver, uris, true)
                 ACTION_DELETE -> MediaStore.createDeleteRequest(contentResolver, uris)
                 else -> null
@@ -84,9 +73,7 @@ class MediaActionActivity : ComponentActivity() {
         const val EXTRA_ACTION = "action"
         const val EXTRA_CLIP_ID = "clip_id"
         const val EXTRA_CLIP_NAME = "clip_name"
-        const val EXTRA_NEW_NAME = "new_name"
 
-        const val ACTION_RENAME = "rename"
         const val ACTION_TRASH = "trash"
         const val ACTION_DELETE = "delete"
     }
