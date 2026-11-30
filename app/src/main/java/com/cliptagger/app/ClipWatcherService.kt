@@ -151,14 +151,33 @@ class ClipWatcherService : Service() {
         if (!file.exists() || file.length() == 0L) return
         if (!Handled.claim(name)) return
         Diag.viaFolder++
-        val clip = Clip(
+        val clip = holdForUpload(Clip(
             id = null,
             displayName = name,
             takenMillis = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
             durationMs = 0,
             file = file,
-        )
+        ))
         main.post { panel?.enqueue(clip) }
+    }
+
+    /**
+     * When Google Photos uploads are on, moves the clip out of the Camera folder at once so
+     * Photos' own backup doesn't also upload a caption-less copy. Sideline uploads it instead.
+     */
+    private fun holdForUpload(clip: Clip): Clip {
+        if (!PhotosUploader.active(this)) return clip
+        val src = clip.file ?: File(cameraDir, clip.displayName)
+        if (!src.exists()) return clip
+        val dir = PhotosUploader.holdingDir.apply { mkdirs() }
+        val dst = File(dir, clip.displayName)
+        return if (src.renameTo(dst)) {
+            Diag.moved++
+            clip.copy(id = null, file = dst)
+        } else {
+            Diag.lastError = "Couldn't move ${clip.displayName} out of Camera"
+            clip
+        }
     }
 
     private fun queryMaxVideoId(): Long {
@@ -212,6 +231,7 @@ class ClipWatcherService : Service() {
         found.lastOrNull()?.let { Diag.newestSeen = it.displayName }
 
         val fresh = found.filter { handledIds.add(it.id!!) && Handled.claim(it.displayName) }
+            .map { holdForUpload(it) }
         if (fresh.isNotEmpty()) {
             Diag.viaIndex += fresh.size
             main.post { fresh.forEach { panel?.enqueue(it) } }

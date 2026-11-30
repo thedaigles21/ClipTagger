@@ -167,7 +167,10 @@ class TagPanel(context: Context) {
         }
 
         v.findViewById<MaterialButton>(R.id.btn_save).setOnClickListener { save(v, clip) }
-        v.findViewById<MaterialButton>(R.id.btn_skip).setOnClickListener { showNext() }
+        v.findViewById<MaterialButton>(R.id.btn_skip).setOnClickListener {
+            if (MediaOps.isHeld(clip)) MediaOps.uploadUntagged(ctx, clip)
+            showNext()
+        }
         v.findViewById<MaterialButton>(R.id.btn_discard).setOnClickListener {
             MediaOps.discard(ctx, clip)
             showNext()
@@ -241,7 +244,13 @@ class TagPanel(context: Context) {
         val extra = v.findViewById<EditText>(R.id.extra).text.toString()
         if (tags.isEmpty() && extra.isBlank()) return
         prefs.lastSelected = tags
-        MediaOps.rename(ctx, clip, ClipNamer.build(clip, tags, extra))
+        val name = ClipNamer.build(clip, tags, extra)
+        if (MediaOps.isHeld(clip)) {
+            val caption = (tags + extra.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+            MediaOps.saveAndUpload(ctx, clip, name, caption)
+        } else {
+            MediaOps.rename(ctx, clip, name)
+        }
         showNext()
     }
 

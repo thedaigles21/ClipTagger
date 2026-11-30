@@ -27,6 +27,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_WATCHER, false)
         set(value) = sp.edit().putBoolean(KEY_WATCHER, value).apply()
 
+    /** Upload clips to Google Photos with tags as the caption. */
+    var photosUpload: Boolean
+        get() = sp.getBoolean("photos_upload", false)
+        set(value) = sp.edit().putBoolean("photos_upload", value).apply()
+
+    var uploadWifiOnly: Boolean
+        get() = sp.getBoolean("upload_wifi_only", false)
+        set(value) = sp.edit().putBoolean("upload_wifi_only", value).apply()
+
+    var photosConnected: Boolean
+        get() = sp.getBoolean("photos_connected", false)
+        set(value) = sp.edit().putBoolean("photos_connected", value).apply()
+
+    /** The "Sideline" album in Google Photos, once created. */
+    var albumId: String?
+        get() = sp.getString("album_id", null)
+        set(value) = sp.edit().putString("album_id", value).apply()
+
     fun addTag(tag: String): Boolean {
         val clean = tag.trim()
         if (clean.isEmpty()) return false

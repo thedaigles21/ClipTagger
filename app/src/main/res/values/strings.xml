@@ -13,6 +13,11 @@
     <string name="section_tags">Tags</string>
     <string name="section_permissions">Permissions</string>
     <string name="section_options">Options</string>
+    <string name="section_photos">Google Photos</string>
+    <string name="photos_title">Upload with tags as captions</string>
+    <string name="photos_help">Makes tags searchable in Google Photos (e.g. search "Daniela"). Sideline moves each new clip out of the Camera folder, so Photos doesn't back it up twice, then uploads it with your tags as the caption, into a Sideline album. Skipped clips are uploaded without a caption.</string>
+    <string name="photos_connect">Connect Google Photos</string>
+    <string name="wifi_only">Upload on Wi-Fi only</string>
     <string name="section_about">App</string>
     <string name="tags_help">Shown as buttons after each clip. Filenames use this order, so put names first.</string>
     <string name="tags_empty">No tags yet. Try your kids\' names, the sport, and moments like Goal or Save.</string>

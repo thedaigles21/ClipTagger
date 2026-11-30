@@ -35,6 +35,29 @@ object MediaOps {
         }
     }
 
+    /** True if this clip was moved to the holding folder to be uploaded by Sideline. */
+    fun isHeld(clip: Clip): Boolean =
+        clip.file?.parentFile?.absolutePath == PhotosUploader.holdingDir.absolutePath
+
+    /** Renames a held clip and queues it for upload with its tags as the caption. */
+    fun saveAndUpload(context: Context, clip: Clip, newName: String, caption: String) {
+        val app = context.applicationContext
+        Handled.claim(newName)
+        io.execute {
+            val src = clip.file ?: return@execute
+            val dst = java.io.File(src.parentFile, newName)
+            val file = if (src.renameTo(dst)) dst else src
+            PhotosUploader.enqueue(app, file, caption)
+            toast(app, "Saved · uploading to Google Photos")
+        }
+    }
+
+    /** Skip: still back the clip up, just without a caption. */
+    fun uploadUntagged(context: Context, clip: Clip) {
+        val app = context.applicationContext
+        io.execute { clip.file?.takeIf { it.exists() }?.let { PhotosUploader.enqueue(app, it, "") } }
+    }
+
     fun discard(context: Context, clip: Clip) {
         val app = context.applicationContext
         val permanent = Prefs(app).discardPermanently

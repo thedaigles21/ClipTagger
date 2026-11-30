@@ -17,11 +17,14 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -43,6 +46,18 @@ class MainActivity : AppCompatActivity() {
     private val requestRuntime = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refresh() }
+
+    private val photosConsent = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        try {
+            val r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data)
+            onPhotosAuthorized(r)
+        } catch (e: Exception) {
+            MediaOps.toast(this, "Google Photos not connected: ${e.message}")
+            renderPhotos()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -83,6 +98,27 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextInputLayout>(R.id.new_tag_layout).setEndIconOnClickListener { addTag(newTag) }
         newTag.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) { addTag(newTag); true } else false
+        }
+
+        // Google Photos
+        findViewById<MaterialButton>(R.id.photos_connect).setOnClickListener { connectPhotos() }
+        findViewById<MaterialSwitch>(R.id.photos_switch).setOnCheckedChangeListener { b, checked ->
+            if (settingSwitch) return@setOnCheckedChangeListener
+            if (checked && !hasAllFiles()) {
+                b.isChecked = false
+                MediaOps.toast(this, "Needs All files access to keep clips out of the Camera folder")
+                openSpecialAccess(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            } else if (checked && !prefs.photosConnected) {
+                b.isChecked = false
+                connectPhotos(enableAfter = true)
+            } else {
+                prefs.photosUpload = checked
+            }
+            renderPhotos()
+        }
+        findViewById<MaterialSwitch>(R.id.wifi_switch).apply {
+            isChecked = prefs.uploadWifiOnly
+            setOnCheckedChangeListener { _, checked -> prefs.uploadWifiOnly = checked }
         }
 
         // Options
@@ -132,7 +168,67 @@ class MainActivity : AppCompatActivity() {
         renderHero()
         renderPermissions()
         renderTags()
+        renderPhotos()
         renderStatus()
+    }
+
+    // ---- Google Photos ----------------------------------------------------
+
+    private var enableAfterConnect = false
+
+    private fun connectPhotos(enableAfter: Boolean = false) {
+        enableAfterConnect = enableAfter
+        Identity.getAuthorizationClient(this).authorize(PhotosUploader.authRequest())
+            .addOnSuccessListener { r ->
+                val pi = r.pendingIntent
+                if (r.hasResolution() && pi != null) {
+                    photosConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                } else {
+                    onPhotosAuthorized(r)
+                }
+            }
+            .addOnFailureListener { e ->
+                MediaOps.toast(this, "Couldn't connect: ${e.message}")
+                Diag.error("photos connect", e)
+            }
+    }
+
+    private fun onPhotosAuthorized(r: AuthorizationResult) {
+        if (r.accessToken.isNullOrEmpty()) {
+            MediaOps.toast(this, "Google Photos not connected")
+        } else {
+            prefs.photosConnected = true
+            if (enableAfterConnect && hasAllFiles()) prefs.photosUpload = true
+            MediaOps.toast(this, "Google Photos connected")
+        }
+        renderPhotos()
+    }
+
+    private fun renderPhotos() {
+        val connected = prefs.photosConnected
+        val on = prefs.photosUpload && connected && hasAllFiles()
+        settingSwitch = true
+        findViewById<MaterialSwitch>(R.id.photos_switch).isChecked = on
+        settingSwitch = false
+        findViewById<MaterialButton>(R.id.photos_connect).apply {
+            text = if (connected) "Reconnect Google Photos" else getString(R.string.photos_connect)
+            visibility = View.VISIBLE
+        }
+        findViewById<View>(R.id.wifi_switch).visibility = if (on) View.VISIBLE else View.GONE
+        val status = findViewById<TextView>(R.id.photos_status)
+        status.text = when {
+            !connected -> "Not connected"
+            !on -> "Off"
+            else -> "On"
+        }
+        if (on) {
+            bg.execute {
+                val n = PhotosUploader.pendingCount(this)
+                runOnUiThread {
+                    if (n > 0) status.text = "On · $n uploading"
+                }
+            }
+        }
     }
 
     private fun renderStatus() {

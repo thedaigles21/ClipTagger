@@ -49,8 +49,9 @@ object ClipResolver {
             context.contentResolver.query(
                 uri,
                 arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DURATION),
-                "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
-                arrayOf(clip.displayName, "DCIM/%"),
+                "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND " +
+                    "(${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?)",
+                arrayOf(clip.displayName, "DCIM/%", "Movies/Sideline%"),
                 null
             )?.use { c ->
                 if (c.moveToFirst()) return clip.copy(id = c.getLong(0), durationMs = c.getLong(1))
