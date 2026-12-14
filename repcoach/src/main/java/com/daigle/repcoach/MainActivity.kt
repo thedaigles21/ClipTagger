@@ -1,6 +1,7 @@
 package com.daigle.repcoach
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -37,6 +38,14 @@ class MainActivity : ComponentActivity() {
         private val IN_APP_HOSTS = listOf(
             "claude.ai", "claudeusercontent.com", "anthropic.com", "claude.com"
         )
+
+        // Google and Apple refuse to show their sign-in pages inside apps.
+        private val BLOCKED_SIGN_IN_HOSTS = listOf("accounts.google.com", "appleid.apple.com")
+
+        fun isBlockedSignIn(uri: Uri): Boolean {
+            val host = uri.host ?: return false
+            return BLOCKED_SIGN_IN_HOSTS.any { host == it || host.endsWith(".$it") }
+        }
 
         fun staysInApp(uri: Uri): Boolean {
             val host = uri.host ?: return false
@@ -88,6 +97,7 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
+                if (isBlockedSignIn(uri)) { explainSignIn(); return true }
                 if (uri.scheme == "https" && staysInApp(uri)) return false
                 openOutside(uri)
                 return true
@@ -101,7 +111,11 @@ class MainActivity : ComponentActivity() {
                 probe.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                         val uri = request.url
-                        if (uri.scheme == "https" && staysInApp(uri)) web.loadUrl(uri.toString()) else openOutside(uri)
+                        when {
+                            isBlockedSignIn(uri) -> explainSignIn()
+                            uri.scheme == "https" && staysInApp(uri) -> web.loadUrl(uri.toString())
+                            else -> openOutside(uri)
+                        }
                         v.destroy()
                         return true
                     }
@@ -155,6 +169,24 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = !night
             isAppearanceLightNavigationBars = !night
         }
+    }
+
+    private var signInDialog: AlertDialog? = null
+
+    private fun explainSignIn() {
+        if (signInDialog?.isShowing == true) return
+        signInDialog = AlertDialog.Builder(this)
+            .setTitle("Use \"Continue with email\"")
+            .setMessage(
+                "Google doesn't allow its sign-in inside apps.\n\n" +
+                "1. Type your email and tap Continue with email.\n" +
+                "2. Open the email from Claude and tap the sign-in link. It opens in Chrome and shows a 6-digit code.\n" +
+                "3. Come back here and enter that code."
+            )
+            .setPositiveButton("OK") { _, _ ->
+                if (web.url?.let { isBlockedSignIn(Uri.parse(it)) } == true) web.loadUrl(APP_URL)
+            }
+            .show()
     }
 
     private fun openOutside(uri: Uri) {
