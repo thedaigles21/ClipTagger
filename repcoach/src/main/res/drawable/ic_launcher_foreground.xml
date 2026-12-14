@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White dumbbell on the coral background (108dp adaptive icon, art in the middle 72dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30">
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="4.2"
+            android:strokeLineCap="round"
+            android:pathData="M12,14 L12,34 M36,14 L36,34 M6,20 L6,28 M42,20 L42,28 M12,24 L36,24" />
+    </group>
+</vector>

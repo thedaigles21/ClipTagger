@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ClipTagger"
 include(":app")
+include(":repcoach")
