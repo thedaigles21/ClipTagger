@@ -9,7 +9,10 @@ import android.os.Bundle
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.provider.MediaStore
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -57,6 +60,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    // "Add video": film with the camera or pick a clip, then hand it to the page.
+    private val pickVideo = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val uri = res.data?.data
+        fileCallback?.onReceiveValue(if (res.resultCode == RESULT_OK && uri != null) arrayOf(uri) else null)
+        fileCallback = null
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,6 +139,15 @@ class MainActivity : ComponentActivity() {
                 (resultMsg.obj as WebView.WebViewTransport).webView = probe
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*")
+                val film = Intent(MediaStore.ACTION_VIDEO_CAPTURE)
+                val chooser = Intent.createChooser(pick, "Add exercise video").putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(film))
+                return try { pickVideo.launch(chooser); true } catch (_: Exception) { fileCallback = null; false }
             }
 
             // Full-screen video.
