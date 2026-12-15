@@ -94,7 +94,12 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
         }
 
+        val fullFrame = assets.open("fullframe.js").bufferedReader().use { it.readText() }
         web.webViewClient = object : WebViewClient() {
+            // Hide Claude's own top bar so the workout fills the screen (see assets/fullframe.js).
+            override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(fullFrame, null) }
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) { view.evaluateJavascript(fullFrame, null) }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 if (isBlockedSignIn(uri)) { explainSignIn(); return true }
