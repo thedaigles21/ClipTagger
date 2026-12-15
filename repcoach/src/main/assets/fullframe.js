@@ -1,9 +1,16 @@
 // Rep Coach: let the workout fill the screen by covering Claude's own top bar.
-// The biggest frame on the page (the workout) is pinned over the whole window.
-// While Claude shows a dialog of its own (sign-in, permission), the normal layout comes back.
+// The biggest frame on the page (the workout) is pinned over the whole window, but only
+// after Rep Coach itself reports that it has loaded ({repcoach:'full'}), so Claude's own
+// loading screens, sign-in and permission prompts are never covered. Rep Coach sends
+// {repcoach:'normal'} before anything that may need a Claude prompt.
 (function () {
   if (window.__rcFull) return;
   window.__rcFull = 1;
+  var want = false, lastMsg = 0;
+  addEventListener('message', function (e) {
+    var d = e.data;
+    if (d && typeof d === 'object' && (d.repcoach === 'full' || d.repcoach === 'normal')) { want = d.repcoach === 'full'; lastMsg = Date.now(); apply(); }
+  });
   var st = document.createElement('style');
   st.textContent =
     'iframe.rc-full{position:fixed!important;top:0!important;left:0!important;right:auto!important;bottom:auto!important;' +
@@ -27,7 +34,7 @@
       if (area > bestArea) { bestArea = area; best = f; }
     }
     if (best && bestArea < vw * vh * 0.3) best = null; // only the big workout frame
-    var on = best && !dlg;
+    var on = want && best && !dlg;
     var old = document.querySelectorAll('.rc-anc');
     for (var k = 0; k < old.length; k++) if (!on || !old[k].contains(best)) old[k].classList.remove('rc-anc');
     if (on) for (var a = best.parentElement; a && a !== document.documentElement; a = a.parentElement) a.classList.add('rc-anc');
